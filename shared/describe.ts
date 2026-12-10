@@ -6,9 +6,18 @@ export const routeInfoSchema = z.object({
   profile: z.string(),
   provider: z.string(),
   switchedFrom: z.string().optional(),
+  // Present when the repository's email was written, or should have been and was not.
+  gitEmail: z
+    .object({ expected: z.string(), previous: z.string().optional(), failed: z.boolean().optional() })
+    .optional(),
 });
 
 export type RouteInfo = z.output<typeof routeInfoSchema>;
+
+export function gitEmailText({ expected, previous, failed }: NonNullable<RouteInfo["gitEmail"]>): string {
+  if (failed) return `git email NOT set to ${expected}${previous ? ` (still ${previous})` : ""}`;
+  return `git email set to ${expected}${previous ? ` (was ${previous})` : ""}`;
+}
 
 export function noteText(info: RouteInfo): string {
   const where = info.fallback ? "fallback" : `route ${info.route}`;
@@ -22,7 +31,8 @@ export function pillLabel(info: RouteInfo): string {
 }
 
 export function timelineLine(info: RouteInfo): string {
-  return `Project router: ${noteText(info)}`;
+  const email = info.gitEmail ? ` · ${gitEmailText(info.gitEmail)}` : "";
+  return `Project router: ${noteText(info)}${email}`;
 }
 
 export interface PendingRoute {
@@ -52,4 +62,10 @@ export function matchPending(
 export function blockMessage(provider: string, route: string, fallback: boolean, profile: string): string {
   const where = fallback ? "fallback" : `route ${route}`;
   return `Provider ${provider} is not allowed in this project (${where}). Use profile ${profile}.`;
+}
+
+export function emailBlockMessage(expected: string, current: string | undefined, route: string, fallback: boolean): string {
+  const where = fallback ? "fallback" : `route ${route}`;
+  const found = current ? `is ${current}` : "is not set";
+  return `Git user.email in this project (${where}) must be ${expected}, but it ${found}.`;
 }

@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { SettingsInput, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import React from "react";
 import { View } from "react-native";
 import { toggleProvider, type Choices, type IssueField } from "../shared/form.js";
@@ -78,6 +78,14 @@ export function TargetFields<T extends Route | Fallback>({ theme, target, choice
           onValueChange={(id) => id && set({ allowedProviders: toggleProvider(target.allowedProviders, id, true) })}
         />
       ) : null}
+      <SettingsInput
+        label="Git email"
+        hint="Checked against git user.email as set by Enforcement. Empty leaves git alone."
+        initialValue={target.gitEmail ?? ""}
+        placeholder="you@example.com"
+        error={errors.gitEmail}
+        onChangeText={(gitEmail) => set({ gitEmail: gitEmail || undefined })}
+      />
       <SettingsSelect
         label="Metadata provider"
         hint="Writes titles, branch names, commit messages and PR text"

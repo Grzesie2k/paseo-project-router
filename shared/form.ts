@@ -23,6 +23,8 @@ export function cleanTarget<T extends Route | Fallback>(target: T): T {
   if (!next.metadataProvider) delete next.metadataProvider;
   next.metadataModel = next.metadataModel?.trim() || undefined;
   if (!next.metadataModel || !next.metadataProvider) delete next.metadataModel;
+  next.gitEmail = next.gitEmail?.trim() || undefined;
+  if (!next.gitEmail) delete next.gitEmail;
   return next;
 }
 
@@ -34,9 +36,10 @@ export function cleanSettings(values: RoutingSettings): RoutingSettings {
   };
 }
 
-export type IssueField = "name" | "profileId" | "paths" | "allowedProviders" | "metadataProvider";
+export type IssueField = "name" | "profileId" | "paths" | "allowedProviders" | "metadataProvider" | "gitEmail";
 
 const isRootedPath = (path: string) => /^(\/|~($|[\\/])|[a-zA-Z]:[\\/]|\\\\)/.test(path);
+const isEmail = (value: string) => /^[^\s@<>]+@[^\s@<>]+$/.test(value);
 const pathKey = (path: string) => path.replace(/(?<=.)[\\/]+$/, "");
 
 export interface Issue {
@@ -53,8 +56,9 @@ function checkTarget(
   choices: Choices | null,
   issues: Issue[],
 ) {
-  if (!choices) return;
   const add = (field: IssueField, message: string) => issues.push({ target: where, field, message: `${label}: ${message}` });
+  if (target.gitEmail && !isEmail(target.gitEmail)) add("gitEmail", `"${target.gitEmail}" is not an email address`);
+  if (!choices) return;
   if (target.profileId && !choices.profiles.some((p) => p.id === target.profileId)) {
     add("profileId", `unknown profile "${target.profileId}"`);
   }

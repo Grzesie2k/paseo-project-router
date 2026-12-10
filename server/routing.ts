@@ -24,7 +24,7 @@ function covers(prefix: string, path: string): boolean {
   return path === prefix || path.startsWith(prefix.endsWith(sep) ? prefix : prefix + sep);
 }
 
-class GitError extends Error {
+export class GitError extends Error {
   constructor(
     readonly code: unknown,
     readonly stderr: string,
@@ -35,9 +35,9 @@ class GitError extends Error {
   }
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
+export function git(cwd: string, args: string[]): Promise<string> {
   // Inherited repository variables would answer for another repository than the one in cwd.
-  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, ...env } = process.env;
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, GIT_CONFIG: _config, ...env } = process.env;
   return new Promise((done, fail) => {
     execFile("git", args, { cwd, timeout: 5000, env: { ...env, LC_ALL: "C" } }, (error, stdout, stderr) => {
       if (!error) return done(stdout.trim());
@@ -48,7 +48,7 @@ function git(cwd: string, args: string[]): Promise<string> {
 }
 
 // A missing git binary or a gitfile that leads nowhere leaves nothing to resolve.
-function isPlainDirectory(error: unknown): error is GitError {
+export function isPlainDirectory(error: unknown): error is GitError {
   return (
     error instanceof GitError &&
     (error.code === "ENOENT" || /not a git repository(: | \(or any)|gitfile|\.git file/.test(error.stderr))
