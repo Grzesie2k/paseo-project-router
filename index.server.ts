@@ -3,12 +3,12 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { describeAgent, listChoices } from "./shared/rpc.js";
 import { blockMessage, matchPending, noteText, prunePending, type PendingRoute, type RouteInfo } from "./shared/describe.js";
-import { routingSettings } from "./shared/settings.js";
+import { routingSettings, type RoutingSettings } from "./shared/settings.js";
 import { buildChoices } from "./server/choices.js";
 import { createMetadataProvider, METADATA_PROVIDER_ID } from "./server/metadata-provider.js";
 import { loadPaseoConfig, readPaseoConfig, type PaseoConfigView } from "./server/paseo-config.js";
-import { decide } from "./server/policy.js";
-import { routeForCwd, targetLabel } from "./server/routing.js";
+import { allowedProvidersFor, decide } from "./server/policy.js";
+import { routeForCwd, routeForDirectory, targetLabel, type Selected } from "./server/routing.js";
 
 const ROUTE_TOKEN_ENV = "PASEO_PROJECT_ROUTER_TOKEN";
 const SNAPSHOT_MAX_AGE_MS = 30_000;
@@ -51,37 +51,71 @@ export default function contribute(server: PluginServerContext) {
     }),
   );
 
-  server.before("agent.create", async ({ request }, { paseo }) => {
+  let lastMode: RoutingSettings["enforcement"] | null = null;
+
+  // Null when there is nothing to enforce.
+  async function activeSettings(): Promise<(RoutingSettings & { enforcement: "provider" | "block" }) | null> {
     const state = await settings.read();
-    if (state.status !== "ready" || state.values.enforcement === "off") return;
-    if (request.config.provider === METADATA_PROVIDER_ID) return;
-    const mode = state.values.enforcement;
+    if (state.status !== "ready") {
+      console.warn(`[project-router] invalid routing settings: ${state.error}`);
+      if (lastMode === "block") throw new Error(`Project router cannot read its settings: ${state.error}`);
+      return null;
+    }
+    lastMode = state.values.enforcement;
+    const { enforcement } = state.values;
+    return enforcement === "off" ? null : { ...state.values, enforcement };
+  }
 
-    const selected = await routeForCwd(request.config.cwd, state.values);
-    if (!selected) return;
-    const route = targetLabel(selected);
-    const fallback = selected.kind === "fallback";
-
-    // Block mode must not let an unverifiable route through.
-    const unenforceable = (reason: string) => {
-      console.warn(`[project-router] route ${route}: ${reason}`);
-      if (mode === "block") throw new Error(`Project router cannot verify route ${route}: ${reason}`);
+  // The rule and profile for a directory; throws in block mode when they cannot be established.
+  async function findRule(cwd: string, values: RoutingSettings & { enforcement: "provider" | "block" }) {
+    const refuse = (reason: string) => {
+      console.warn(`[project-router] ${reason}`);
+      if (values.enforcement === "block") throw new Error(`Project router cannot verify ${reason}`);
     };
+
+    let selected: Selected | null;
+    try {
+      selected = await routeForCwd(cwd, values);
+    } catch (error) {
+      refuse(`the route for ${cwd}: ${error instanceof Error ? error.message : String(error)}`);
+      selected = routeForDirectory(cwd, values);
+    }
+    if (!selected) return null;
+    const route = targetLabel(selected);
 
     let config: PaseoConfigView;
     try {
       config = await loadPaseoConfig();
     } catch (error) {
-      return unenforceable(`cannot read Paseo config (${error instanceof Error ? error.message : String(error)})`);
+      refuse(`route ${route}: cannot read Paseo config (${error instanceof Error ? error.message : String(error)})`);
+      return null;
     }
     const profile = config.profiles.find((p) => p.id === selected.target.profileId);
-    if (!profile) return unenforceable(`profile "${selected.target.profileId}" not found`);
+    if (!profile) {
+      refuse(`route ${route}: profile "${selected.target.profileId}" not found`);
+      return null;
+    }
+    return { selected, route, fallback: selected.kind === "fallback", config, profile };
+  }
 
-    const choices = await loadChoices(paseo, config, SNAPSHOT_MAX_AGE_MS);
-    const label = (id: string) => choices.providers.find((p) => p.id === id)?.label ?? id;
-    const profileName = choices.profiles.find((p) => p.id === profile.id)?.name ?? profile.id;
+  async function describeRule(paseo: PaseoApi, rule: NonNullable<Awaited<ReturnType<typeof findRule>>>) {
+    const choices = await loadChoices(paseo, rule.config, SNAPSHOT_MAX_AGE_MS);
+    return {
+      label: (id: string) => choices.providers.find((p) => p.id === id)?.label ?? id,
+      profileName: choices.profiles.find((p) => p.id === rule.profile.id)?.name ?? rule.profile.id,
+    };
+  }
 
-    const decision = decide(mode, request.config, selected.target, profile);
+  server.before("agent.create", async ({ request }, { paseo }) => {
+    if (request.config.provider === METADATA_PROVIDER_ID) return;
+    const values = await activeSettings();
+    if (!values) return;
+    const rule = await findRule(request.config.cwd, values);
+    if (!rule) return;
+    const { selected, route, fallback, profile } = rule;
+    const { label, profileName } = await describeRule(paseo, rule);
+
+    const decision = decide(values.enforcement, request.config, selected.target, profile);
     if (decision.action === "block") {
       console.info(`[project-router] route ${route}: blocked ${request.config.provider}`);
       throw new Error(blockMessage(label(request.config.provider), route, fallback, profileName));
@@ -105,16 +139,40 @@ export default function contribute(server: PluginServerContext) {
     return { ...request, config: next, env: { ...request.env, [ROUTE_TOKEN_ENV]: token } };
   });
 
-  server.addHook("agent.open.before", async ({ request }) => {
-    const token = request.env[ROUTE_TOKEN_ENV];
-    if (token === undefined) return;
-    const { [ROUTE_TOKEN_ENV]: _token, ...env } = request.env;
-    const hit = matchPending(pending, token, Date.now());
+  // Daemon-internal agents are opened without ever being listed, so only a listed one counts.
+  async function agentExists(paseo: PaseoApi, agentId: string): Promise<boolean> {
+    try {
+      return (await paseo.agents.ref(agentId).refresh()) !== null;
+    } catch (error) {
+      console.warn(`[project-router] cannot look up agent ${agentId}: ${String(error)}`);
+      return true;
+    }
+  }
+
+  // Provider switch, import, resume and reload skip agent.create, and the provider cannot be changed here.
+  server.addHook("agent.open.before", async ({ request }, { paseo }) => {
+    const { [ROUTE_TOKEN_ENV]: token, ...env } = request.env;
+    const stripped = token === undefined ? undefined : { ...request, env };
+    const hit = token === undefined ? undefined : matchPending(pending, token, Date.now());
     if (hit && request.reason === "create") {
       pending = pending.filter((p) => p !== hit);
       byAgent.set(request.agentId, hit.info);
+      return stripped;
     }
-    return { ...request, env };
+
+    if (request.purpose === "history" || request.provider === METADATA_PROVIDER_ID) return stripped;
+    // "create" for an agent that does not exist yet was already judged by agent.create
+    if (request.reason === "create" && !(await agentExists(paseo, request.agentId))) return stripped;
+    const values = await activeSettings();
+    if (!values) return stripped;
+    const rule = await findRule(request.cwd, values);
+    if (!rule || allowedProvidersFor(rule.selected.target, rule.profile).includes(request.provider)) return stripped;
+
+    const { label, profileName } = await describeRule(paseo, rule);
+    const message = blockMessage(label(request.provider), rule.route, rule.fallback, profileName);
+    console.warn(`[project-router] ${request.reason}: ${message}`);
+    if (values.enforcement === "block") throw new Error(message);
+    return stripped;
   });
 
   server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
