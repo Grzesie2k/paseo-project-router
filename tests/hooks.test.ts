@@ -29,6 +29,7 @@ type Hook = (input: { request: any }, context: { paseo: any }) => Promise<any>;
 let state: any;
 let existing: Set<string>;
 let create: Hook;
+let describeAgent: (input: { agentId: string }) => Promise<{ info: unknown }>;
 let open: Hook;
 
 const ready = (enforcement: string) => ({
@@ -46,7 +47,9 @@ beforeEach(() => {
   contribute({
     registerSettings: () => ({ read: async () => state }),
     registerProvider: () => {},
-    handle: () => {},
+    handle: (rpc: { name: string }, handler: typeof describeAgent) => {
+      if (rpc.name === "routing.describe-agent") describeAgent = handler;
+    },
     before: (_name: string, hook: Hook) => (create = hook),
     addHook: (name: string, hook: Hook) => {
       if (name === "agent.open.before") open = hook;
@@ -102,6 +105,17 @@ describe("agent.open.before", () => {
     const created = await create({ request: createRequest("bad") }, { paseo });
     const result = await open({ request: openRequest({ provider: "good", env: created.env }) }, { paseo });
     expect(result.env).not.toHaveProperty(TOKEN);
+  });
+
+  it("keeps the route record across resume and drops it on a provider switch", async () => {
+    state = ready("provider");
+    const created = await create({ request: createRequest("bad") }, { paseo });
+    await open({ request: openRequest({ provider: "good", env: created.env }) }, { paseo });
+    await open({ request: openRequest({ provider: "good", reason: "resume" }) }, { paseo });
+    expect((await describeAgent({ agentId: "a" })).info).not.toBeNull();
+    existing.add("a");
+    await open({ request: openRequest({}) }, { paseo });
+    expect((await describeAgent({ agentId: "a" })).info).toBeNull();
   });
 
   it("blocks a provider switch of an existing agent", async () => {

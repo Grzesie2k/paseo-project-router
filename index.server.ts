@@ -40,9 +40,10 @@ export default function contribute(server: PluginServerContext) {
 
   // Routes chosen at creation time are tagged with a token in the request env; the session open claims it.
   let pending: PendingRoute[] = [];
-  const byAgent = new Map<string, RouteInfo>();
+  // Kept across close so a resumed agent still has its pill.
+  const byAgent = new Map<string, { info: RouteInfo; provider: string }>();
 
-  server.handle(describeAgent, async ({ agentId }) => ({ info: byAgent.get(agentId) ?? null }));
+  server.handle(describeAgent, async ({ agentId }) => ({ info: byAgent.get(agentId)?.info ?? null }));
 
   server.registerProvider(
     createMetadataProvider({
@@ -156,11 +157,14 @@ export default function contribute(server: PluginServerContext) {
     const hit = token === undefined ? undefined : matchPending(pending, token, Date.now());
     if (hit && request.reason === "create") {
       pending = pending.filter((p) => p !== hit);
-      byAgent.set(request.agentId, hit.info);
+      byAgent.set(request.agentId, { info: hit.info, provider: request.provider });
       return stripped;
     }
 
     if (request.purpose === "history" || request.provider === METADATA_PROVIDER_ID) return stripped;
+    // The record describes the provider the agent was created on.
+    const known = byAgent.get(request.agentId);
+    if (known && known.provider !== request.provider) byAgent.delete(request.agentId);
     // "create" for an agent that does not exist yet was already judged by agent.create
     if (request.reason === "create" && !(await agentExists(paseo, request.agentId))) return stripped;
     const values = await activeSettings();
@@ -176,7 +180,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
-    const info = byAgent.get(agent.id);
+    const info = byAgent.get(agent.id)?.info;
     if (!info) return;
     await paseo.agents
       .ref(agent.id)
@@ -188,10 +192,6 @@ export default function contribute(server: PluginServerContext) {
         data: { ...info, text: noteText(info) },
       })
       .catch((error: unknown) => console.warn(`[project-router] timeline note failed: ${String(error)}`));
-  });
-
-  server.addHook("agent.close.after", async ({ agent }) => {
-    byAgent.delete(agent.id);
   });
 
   return () => {};
