@@ -63,7 +63,7 @@ export function isSupportedForMetadata(
   return resolveAdapter(providerId, providers) !== null;
 }
 
-// The prompt carries untrusted repository content, so the CLI gets no tools, hooks or MCP servers.
+// The prompt carries untrusted repository content, so claude gets no tools, hooks or MCP servers.
 const CLAUDE_LOCKDOWN = [
   "--tools",
   "",
@@ -72,6 +72,7 @@ const CLAUDE_LOCKDOWN = [
   "--settings",
   JSON.stringify({ disableAllHooks: true }),
 ];
+// opencode is only denied permissions; its global MCP servers and plugins still load.
 const OPENCODE_DENY_ALL = { "*": "deny" };
 
 function opencodeConfig(existing: string | undefined): string {

@@ -16,7 +16,7 @@ A local checkout works too: `paseo plugin add /path/to/paseo-project-router`. Pl
 
 ## How routing works
 
-1. The working directory is mapped to its main checkout using `git rev-parse --git-common-dir`. Git worktrees resolve to the checkout they were created from, also when the repository keeps its git dir elsewhere. A submodule, including one inside a superproject worktree, resolves to its place in the superproject's main checkout, and so do worktrees of that submodule. A bare repository is its own root. Outside git the working directory itself is used. Inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` are ignored.
+1. The working directory is mapped to its main checkout using `git rev-parse --git-common-dir`. Git worktrees resolve to the checkout they were created from, also when the repository keeps its git dir elsewhere. A submodule, including one inside a superproject worktree, resolves to its place in the superproject's main checkout, and so do worktrees of that submodule. A bare repository is its own root. Outside git the working directory itself is used. Inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` are ignored. If `git` is not on the `PATH`, or a `.git` file leads to no valid repository (such as an orphaned worktree), the working directory is used as outside git and a warning is logged.
 2. Among the routes, the one with the **longest matching path prefix** wins (prefixes match on whole path segments; `~` is expanded; existing paths are compared by their real path and, on a case-insensitive filesystem, in their on-disk letter case). If none match, the `fallback` is used; if there is no fallback, nothing is routed.
 3. A route points at a profile by `profileId`. Profiles are read from `daemon.agentProfiles` in the Paseo config (`$PASEO_HOME/config.json`, default `~/.paseo/config.json`), so profiles stay defined in one place. Only `daemon.agentProfiles` and `agents.providers` are read from that file.
 
@@ -54,7 +54,9 @@ With `enforcement: "block"` the same check refuses the new agent instead: creati
 
 Switching the provider of an existing agent, importing, resuming and reloading do not create an agent. They are checked when the session opens, where the provider cannot be replaced: `block` refuses the open with the same message and `provider` only logs a warning. Loading history is not checked.
 
-If a route cannot be verified because git fails, the profile is missing or `config.json` cannot be read, `block` refuses the agent with the reason and `provider` logs a warning and lets the agent through. If the plugin's settings become invalid while the last mode it read was `block`, agents are refused. The plugin's own `metadata-router` provider is never enforced.
+If git fails in any other way (for example a corrupt repository config or a timeout), the route of the working directory itself is applied. Where the directory may belong to a repository elsewhere (the nearest `.git` is a file) and any route or the fallback would not allow the provider, `block` also refuses the agent and `provider` logs a warning.
+
+If a matching route cannot be verified because the profile is missing or `config.json` cannot be read, `block` refuses the agent with the reason and `provider` logs a warning and lets the agent through. If the plugin's settings become invalid while the last mode it read was `block`, agents are refused. The plugin's own `metadata-router` provider is never enforced.
 
 ## Metadata generation
 
@@ -63,13 +65,13 @@ Paseo runs metadata generation as internal agents, which skip the creation hook.
 Supported provider types, taken from `agents.providers`:
 
 - `claude`, and providers with `extends: "claude"`: runs `claude -p --model <model>` with the provider's `env` (for example a separate config directory), with `--tools ""`, `--strict-mcp-config`, `--no-session-persistence` and hooks disabled through `--settings`. This needs a Claude Code version that has these flags.
-- `opencode`: runs the provider's configured `command` (default `opencode`) with `run -m <model>` and every permission denied (through `OPENCODE_CONFIG_CONTENT` and an `opencode.json` in the run directory).
+- `opencode`: runs the provider's configured `command` (default `opencode`) with `run -m <model>` and every permission denied (through `OPENCODE_CONFIG_CONTENT` and an `opencode.json` in the run directory). Nothing else is restricted: MCP servers and plugins from your global opencode config are not disabled.
 
 A configured `command` may have several elements (for example `["docker", "run", "-i", "img", "claude"]`); the extra elements are kept and the flags above are appended.
 
 Each run starts in a new, empty temporary directory, so project files and project-level CLI configuration do not apply. A run that times out or is cancelled has its whole process group stopped.
 
-Other providers are not supported for metadata. The prompt is passed on stdin and the final text is returned. When Paseo asks for structured output, the schema is added to the prompt and the plugin extracts the JSON from the reply (code fences and surrounding prose are stripped) before Paseo validates it against the schema.
+Other providers are not supported for metadata. The prompt is passed on stdin and the final text is returned. When Paseo asks for structured output, the schema is added to the prompt and the plugin extracts the JSON from the reply (code fences and surrounding prose are stripped; of several candidates the one with the most required keys wins, then the last) before Paseo validates it against the schema.
 
 ## Seeing what the router did
 
@@ -88,7 +90,7 @@ Agents with no matching route, or created with enforcement off, show neither. Th
 - A linked worktree of a repository with a separate git dir and no `core.worktree` cannot be traced to the main checkout; the git dir is used for matching.
 - opencode keeps a session for each metadata run. Permissions set for a specific agent in your global opencode config may take precedence over the plugin's deny rule.
 - Terminal profiles are outside Paseo's agents and are not routed.
-- Metadata adapters run the provider CLIs directly; they do not use a Paseo session, so provider-side features such as MCP servers are not available there.
+- Metadata adapters run the provider CLIs directly; they do not use a Paseo session, so settings Paseo applies to its agents are not available there.
 
 ## Development
 
