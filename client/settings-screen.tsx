@@ -11,6 +11,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
+import { matchUids, same, sameSettings, syncDraft, type Snapshot } from "../shared/draft.js";
 import {
   cleanSettings,
   cleanTarget,
@@ -40,8 +41,6 @@ function errorsFor(issues: Issue[], target: Issue["target"]): FieldErrors {
   return out;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(routingSettings);
   const fetchChoices = useRpc(listChoices);
@@ -55,8 +54,11 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const [view, setView] = useState<ScreenView>({ kind: "list" });
   const counter = useRef(0);
   const nextUid = () => `r${counter.current++}`;
-  const revision = settings.status === "ready" || settings.status === "invalid" ? settings.revision : null;
-  const stored = settings.status === "ready" ? settings.values : null;
+  // The stored settings the draft was started from.
+  const [base, setBase] = useState<Snapshot | null>(null);
+  const submitted = useRef<{ values: RoutingSettings; uids: string[] } | null>(null);
+  const stored = settings.status === "ready" ? { values: settings.values, revision: settings.revision } : null;
+  const sync = stored ? syncDraft(base, draft, stored, submitted.current?.values ?? null) : "none";
 
   useEffect(() => {
     let live = true;
@@ -68,26 +70,44 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     };
   }, []);
 
-  const load = (values: RoutingSettings) => {
+  const load = (snapshot: Snapshot) => {
+    const { values } = snapshot;
     const ids = values.routes.map(nextUid);
+    // Stay on the open route if it still exists.
+    if (view.kind === "route") {
+      const name = draft?.routes[uids.indexOf(view.uid)]?.name;
+      const uid = ids[values.routes.findIndex((r) => r.name === name)];
+      setView(uid ? { kind: "route", uid } : { kind: "list" });
+    } else if (view.kind === "fallback" && !values.fallback) {
+      setView({ kind: "list" });
+    }
+    submitted.current = null;
+    setBase(snapshot);
     setDraft(values);
     setUids(ids);
     setStoredUids(ids);
     setEpoch((e) => e + 1);
     setShowIssues(false);
-    setView({ kind: "list" });
+  };
+
+  // Moves the draft onto the stored settings without touching what is being edited.
+  const rebase = (snapshot: Snapshot) => {
+    const own = submitted.current && sameSettings(submitted.current.values, snapshot.values);
+    setStoredUids(own ? submitted.current!.uids : matchUids(snapshot.values.routes, draft?.routes ?? [], uids, nextUid));
+    submitted.current = null;
+    setBase(snapshot);
   };
 
   useEffect(() => {
-    if (stored) load(stored);
-  }, [settings.status === "ready" ? settings.revision : null]);
+    if (!stored) return;
+    if (sync === "load") load(stored);
+    else if (sync === "rebase") rebase(stored);
+  }, [sync, stored?.revision]);
 
   const known = choices && (choices.profiles.length || choices.providers.length) ? choices : null;
   const issues = useMemo(() => (draft ? validateIssues(draft, known) : []), [draft, known]);
-  const dirty = useMemo(
-    () => !!draft && !!stored && !same(cleanSettings(draft), cleanSettings(stored)),
-    [draft, stored],
-  );
+  const dirty = useMemo(() => !!draft && !!base && !sameSettings(draft, base.values), [draft, base]);
+  const conflict = sync === "conflict";
 
   if (settings.status === "loading" || !choices) return <Loading />;
   if (settings.status === "error") {
@@ -106,7 +126,7 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
       </SettingsSection>
     );
   }
-  if (!draft || revision === null) return <Loading />;
+  if (!draft || !base || !stored) return <Loading />;
 
   const c = theme.colors;
   const update = (next: RoutingSettings) => setDraft(next);
@@ -126,8 +146,10 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
 
   const save = async () => {
     setShowIssues(true);
-    if (issues.length > 0) return;
-    await settings.save(cleanSettings(draft), revision);
+    if (issues.length > 0 || conflict) return;
+    const values = cleanSettings(draft);
+    submitted.current = { values, uids };
+    if (!(await settings.save(values, base.revision))) submitted.current = null;
   };
 
   const routeIndex = view.kind === "route" ? uids.indexOf(view.uid) : -1;
@@ -137,7 +159,7 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     return <Loading />;
   }
   const storedSide: unknown =
-    view.kind === "route" ? stored?.routes[storedUids.indexOf(view.uid)] : view.kind === "fallback" ? stored?.fallback : undefined;
+    view.kind === "route" ? base.values.routes[storedUids.indexOf(view.uid)] : view.kind === "fallback" ? base.values.fallback : undefined;
   const itemDirty = !!editing && !same(cleanTarget(editing), storedSide ? cleanTarget(storedSide as typeof editing) : undefined);
 
   const discardItem = () => {
@@ -202,6 +224,13 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           ))}
         </View>
       ) : null}
+      {conflict ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: c.statusWarning, fontSize: 13 }}>Settings were changed elsewhere while you were editing.</Text>
+          <Button theme={theme} label="Load theirs" onPress={() => load(stored)} />
+          <Button theme={theme} label="Keep mine" onPress={() => rebase(stored)} />
+        </View>
+      ) : null}
       {settings.saveError ? <Text style={{ color: c.statusDanger, fontSize: 13 }}>Save failed: {settings.saveError}</Text> : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ flex: 1, color: statusWarn ? c.statusWarning : c.foregroundMuted, fontSize: 13 }}>{statusText}</Text>
@@ -209,13 +238,13 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
           theme={theme}
           label="Discard"
           disabled={settings.saving || (view.kind === "list" ? !dirty : !itemDirty)}
-          onPress={() => (view.kind === "list" ? load(stored ?? draft) : discardItem())}
+          onPress={() => (view.kind === "list" ? load(stored) : discardItem())}
         />
         <Button
           theme={theme}
           kind="primary"
           label={settings.saving ? "Saving…" : "Save"}
-          disabled={!dirty || settings.saving}
+          disabled={!dirty || conflict || settings.saving}
           onPress={() => void save()}
         />
       </View>
