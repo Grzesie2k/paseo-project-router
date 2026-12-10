@@ -8,7 +8,7 @@ import { buildChoices } from "./server/choices.js";
 import { createMetadataProvider, METADATA_PROVIDER_ID } from "./server/metadata-provider.js";
 import { loadPaseoConfig, readPaseoConfig, type PaseoConfigView } from "./server/paseo-config.js";
 import { allowedProvidersFor, decide } from "./server/policy.js";
-import { routeForCwd, routeForDirectory, targetLabel, type Selected } from "./server/routing.js";
+import { mayBelongElsewhere, routeForCwd, routeForDirectory, targetLabel, type Selected } from "./server/routing.js";
 
 const ROUTE_TOKEN_ENV = "PASEO_PROJECT_ROUTER_TOKEN";
 const SNAPSHOT_MAX_AGE_MS = 30_000;
@@ -67,8 +67,18 @@ export default function contribute(server: PluginServerContext) {
     return enforcement === "off" ? null : { ...state.values, enforcement };
   }
 
+  // Whether any rule the repository could lead to might disallow the provider.
+  async function someRuleMayForbid(values: RoutingSettings, provider: string): Promise<boolean> {
+    const targets = [...values.routes.filter((r) => r.paths.length > 0), ...(values.fallback ? [values.fallback] : [])];
+    const config = await loadPaseoConfig().catch(() => null);
+    return targets.some((target) => {
+      const profile = config?.profiles.find((p) => p.id === target.profileId);
+      return !profile || !allowedProvidersFor(target, profile).includes(provider);
+    });
+  }
+
   // The rule and profile for a directory; throws in block mode when they cannot be established.
-  async function findRule(cwd: string, values: RoutingSettings & { enforcement: "provider" | "block" }) {
+  async function findRule(cwd: string, provider: string, values: RoutingSettings & { enforcement: "provider" | "block" }) {
     const refuse = (reason: string) => {
       console.warn(`[project-router] ${reason}`);
       if (values.enforcement === "block") throw new Error(`Project router cannot verify ${reason}`);
@@ -78,7 +88,9 @@ export default function contribute(server: PluginServerContext) {
     try {
       selected = await routeForCwd(cwd, values);
     } catch (error) {
-      refuse(`the route for ${cwd}: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = `the route for ${cwd}: ${error instanceof Error ? error.message : String(error)}`;
+      if (mayBelongElsewhere(cwd) && (await someRuleMayForbid(values, provider))) refuse(reason);
+      else console.warn(`[project-router] using the directory itself, cannot verify ${reason}`);
       selected = routeForDirectory(cwd, values);
     }
     if (!selected) return null;
@@ -111,7 +123,7 @@ export default function contribute(server: PluginServerContext) {
     if (request.config.provider === METADATA_PROVIDER_ID) return;
     const values = await activeSettings();
     if (!values) return;
-    const rule = await findRule(request.config.cwd, values);
+    const rule = await findRule(request.config.cwd, request.config.provider, values);
     if (!rule) return;
     const { selected, route, fallback, profile } = rule;
     const { label, profileName } = await describeRule(paseo, rule);
@@ -169,7 +181,7 @@ export default function contribute(server: PluginServerContext) {
     if (request.reason === "create" && !(await agentExists(paseo, request.agentId))) return stripped;
     const values = await activeSettings();
     if (!values) return stripped;
-    const rule = await findRule(request.cwd, values);
+    const rule = await findRule(request.cwd, request.provider, values);
     if (!rule || allowedProvidersFor(rule.selected.target, rule.profile).includes(request.provider)) return stripped;
 
     const { label, profileName } = await describeRule(paseo, rule);

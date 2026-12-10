@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -96,6 +97,48 @@ describe("agent.create", () => {
   it("does not block when the mode was never known", async () => {
     state = { status: "invalid", error: "broken" };
     await expect(create({ request: createRequest("bad") }, { paseo })).resolves.toBeUndefined();
+  });
+});
+
+describe("block mode when git fails", () => {
+  const routes = (...allowed: string[]) => ({
+    status: "ready",
+    values: settingsSchema.parse({
+      enforcement: "block",
+      routes: [{ name: "Elsewhere", paths: ["/some/other/tree"], profileId: "p", allowedProviders: allowed }],
+    }),
+  });
+  // A worktree whose main repository has a corrupt config.
+  const brokenWorktree = () => {
+    const root = mkdtempSync(join(dir, "wt-"));
+    const main = join(root, "main");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
+    mkdirSync(main);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    git("worktree", "add", "-q", "-b", "w", join(root, "wt"));
+    writeFileSync(join(main, ".git/config"), "[broken\n");
+    return { main, worktree: join(root, "wt") };
+  };
+  const start = (cwd: string, provider: string) => [
+    () => create({ request: { config: { provider, cwd }, env: {} } }, { paseo }),
+    () => open({ request: openRequest({ cwd, provider, reason: "resume" }) }, { paseo }),
+  ];
+
+  it("refuses a worktree only if some rule disallows the provider", async () => {
+    const { worktree } = brokenWorktree();
+    state = routes();
+    for (const run of start(worktree, "good")) await expect(run()).resolves.toBeUndefined();
+    for (const run of start(worktree, "bad")) await expect(run()).rejects.toThrow(/cannot verify/);
+    state = routes("other");
+    for (const run of start(worktree, "good")) await expect(run()).rejects.toThrow(/cannot verify/);
+  });
+
+  it("does not refuse a main checkout that no rule covers", async () => {
+    const { main } = brokenWorktree();
+    state = routes("other");
+    for (const run of start(main, "bad")) await expect(run()).resolves.toBeUndefined();
   });
 });
 
