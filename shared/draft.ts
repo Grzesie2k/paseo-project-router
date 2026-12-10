@@ -1,4 +1,4 @@
-import { cleanSettings } from "./form.js";
+import { cleanSettings, cleanTarget } from "./form.js";
 import type { Route, RoutingSettings } from "./settings.js";
 
 export interface Snapshot {
@@ -32,7 +32,31 @@ export function syncDraft(
   return submitted && sameSettings(submitted, stored.values) ? "rebase" : "conflict";
 }
 
-// Ids for the stored routes, reusing the id of the draft route with the same name.
-export function matchUids(routes: readonly Route[], draft: readonly Route[], uids: readonly string[], fresh: () => string): string[] {
-  return routes.map((route) => uids[draft.findIndex((d) => d.name === route.name)] ?? fresh());
+export interface IdentifiedRoutes {
+  routes: readonly Route[];
+  uids: readonly string[];
+}
+
+const pathsOf = (route: Route) => cleanTarget(route).paths.sort();
+
+// Ids for newly stored routes: those of the previously stored ones, matched by name and then by paths.
+// The draft is only consulted for routes that were added on both sides.
+export function matchUids(routes: readonly Route[], base: IdentifiedRoutes, draft: IdentifiedRoutes, fresh: () => string): string[] {
+  const ids: (string | undefined)[] = routes.map(() => undefined);
+  const taken = new Set<string>();
+  const claim = ({ routes: known, uids }: IdentifiedRoutes, matches: (a: Route, b: Route) => boolean) => {
+    routes.forEach((route, i) => {
+      if (ids[i]) return;
+      const uid = uids.find((id, j) => !taken.has(id) && known[j] !== undefined && matches(route, known[j]));
+      if (!uid) return;
+      ids[i] = uid;
+      taken.add(uid);
+    });
+  };
+  const byName = (a: Route, b: Route) => a.name === b.name;
+  claim(base, byName);
+  claim(base, (a, b) => pathsOf(a).length > 0 && same(pathsOf(a), pathsOf(b)));
+  const added = draft.uids.map((uid, j) => (base.uids.includes(uid) ? undefined : draft.routes[j]));
+  claim({ routes: added as Route[], uids: draft.uids }, byName);
+  return ids.map((id) => id ?? fresh());
 }

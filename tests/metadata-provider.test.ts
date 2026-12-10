@@ -58,6 +58,30 @@ describe("extractJson", () => {
     expect(extractJson('Using {braces} then {"a":"}"} end]')).toBe('{"a":"}"}');
   });
 
+  const schema = { type: "object", properties: { title: { type: "string" } }, required: ["title"] };
+
+  it("prefers the fragment with the required keys", () => {
+    expect(extractJson(`Following ${JSON.stringify(schema)} here: {"title":"Fix"}`, schema)).toBe('{"title":"Fix"}');
+    expect(extractJson('{"title":"Fix"} as asked, not {"name":"a much longer object"} [1]', schema)).toBe('{"title":"Fix"}');
+  });
+
+  it("takes the last of equally fitting fragments", () => {
+    const example = '{"title": "<a much longer placeholder title>"}';
+    expect(extractJson(`Format: ${example}\n\nAnswer: {"title":"Fix"}`, schema)).toBe('{"title":"Fix"}');
+    expect(extractJson('```json\n{"a":"example"}\n```\n```json\n{"a":1}\n```')).toBe('{"a":1}');
+  });
+
+  it("stays fast on many unclosed brackets", () => {
+    const started = Date.now();
+    extractJson("{".repeat(80_000));
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("finds an object behind an unclosed bracket or inside a quoted part", () => {
+    expect(extractJson('oops { then {"a":1}')).toBe('{"a":1}');
+    expect(extractJson('{ "unfinished {"a":1}')).toBe('{"a":1}');
+  });
+
   it("returns non-JSON text unchanged", () => {
     expect(extractJson("just words")).toBe("just words");
   });

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { routeForCwd } from "../server/routing.js";
 import { settingsSchema } from "../shared/settings.js";
 
@@ -106,10 +106,37 @@ describe("routing", () => {
   });
 
   it("reports a git failure instead of treating the directory as plain", async () => {
-    const broken = join(home, "scratch/broken");
-    mkdirSync(broken, { recursive: true });
-    writeFileSync(join(broken, ".git"), "garbage\n");
-    await expect(nameOf(broken)).rejects.toThrow(/git rev-parse failed/);
+    const corrupt = join(home, "scratch/corrupt");
+    mkdirSync(corrupt, { recursive: true });
+    git(corrupt, "init", "-q");
+    writeFileSync(join(corrupt, ".git/config"), "[broken\n");
+    await expect(nameOf(corrupt)).rejects.toThrow(/git rev-parse failed/);
+  });
+
+  it.each(["garbage\n", "gitdir: /nonexistent/repo/.git/worktrees/x\n"])(
+    "treats a directory with the broken gitfile %j as plain",
+    async (content) => {
+      const broken = join(home, "oss/orphan");
+      mkdirSync(broken, { recursive: true });
+      writeFileSync(join(broken, ".git"), content);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect(await nameOf(broken)).toBe("oss");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("plain directory"));
+      warn.mockRestore();
+    },
+  );
+
+  it("treats every directory as plain without a git binary", async () => {
+    const path = process.env.PATH;
+    process.env.PATH = "/nonexistent";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await nameOf(join(home, "work/acme"))).toBe("acme");
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      process.env.PATH = path;
+      warn.mockRestore();
+    }
   });
 
   it("ignores relative rule paths", async () => {

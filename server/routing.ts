@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Fallback, Route, RoutingSettings, Target } from "../shared/settings.js";
@@ -47,6 +47,26 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
+// A missing git binary or a gitfile that leads nowhere leaves nothing to resolve.
+function isPlainDirectory(error: unknown): error is GitError {
+  return (
+    error instanceof GitError &&
+    (error.code === "ENOENT" || /not a git repository(: | \(or any)|gitfile|\.git file/.test(error.stderr))
+  );
+}
+
+// Only a ".git" file (linked worktree, submodule) can place a directory in a repository elsewhere.
+export function mayBelongElsewhere(cwd: string): boolean {
+  for (let dir = canonical(cwd); ; dir = dirname(dir)) {
+    try {
+      return !statSync(join(dir, ".git")).isDirectory();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+    }
+    if (dirname(dir) === dir) return false;
+  }
+}
+
 // The checkout that owns a git dir not named ".git": a submodule or a separate git dir.
 async function mainCheckout(cwd: string, common: string): Promise<string> {
   const gitDir = canonical(resolve(cwd, await git(cwd, ["rev-parse", "--git-dir"])));
@@ -74,8 +94,11 @@ export async function resolveProjectRoot(cwd: string): Promise<string> {
   try {
     output = await git(dir, ["rev-parse", "--git-common-dir"]);
   } catch (error) {
-    if (error instanceof GitError && error.stderr.includes("not a git repository (or any")) return dir;
-    throw error;
+    if (!isPlainDirectory(error)) throw error;
+    if (!error.stderr.includes("(or any")) {
+      console.warn(`[project-router] treating ${dir} as a plain directory: ${error.message}`);
+    }
+    return dir;
   }
   const common = canonical(resolve(dir, output));
   const main = canonical(basename(common) === ".git" ? dirname(common) : await mainCheckout(dir, common));
