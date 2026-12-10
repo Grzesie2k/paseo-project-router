@@ -36,6 +36,9 @@ export function cleanSettings(values: RoutingSettings): RoutingSettings {
 
 export type IssueField = "name" | "profileId" | "paths" | "allowedProviders" | "metadataProvider";
 
+const isRootedPath = (path: string) => /^(\/|~($|[\\/])|[a-zA-Z]:[\\/]|\\\\)/.test(path);
+const pathKey = (path: string) => path.replace(/(?<=.)[\\/]+$/, "");
+
 export interface Issue {
   // Route index, "fallback", or null for problems that belong to no single target.
   target: number | "fallback" | null;
@@ -55,13 +58,9 @@ function checkTarget(
   if (target.profileId && !choices.profiles.some((p) => p.id === target.profileId)) {
     add("profileId", `unknown profile "${target.profileId}"`);
   }
-  for (const id of target.allowedProviders) {
-    if (!choices.providers.some((p) => p.id === id)) add("allowedProviders", `unknown provider "${id}"`);
-  }
+  // A removed or disabled provider stays saved; the screen labels it "not configured".
   const meta = choices.providers.find((p) => p.id === target.metadataProvider);
-  if (target.metadataProvider && !meta) {
-    add("metadataProvider", `unknown metadata provider "${target.metadataProvider}"`);
-  } else if (meta && !meta.metadataSupported) {
+  if (meta && !meta.metadataSupported) {
     add("metadataProvider", `${meta.label} cannot generate metadata`);
   }
 }
@@ -71,12 +70,19 @@ export function validateIssues(values: RoutingSettings, choices: Choices | null)
   const cleaned = cleanSettings(values);
   const issues: Issue[] = [];
 
+  const pathOwner = new Map<string, number>();
   cleaned.routes.forEach((route, i) => {
     const label = route.name ? `Route "${route.name}"` : `Route ${i + 1}`;
     const add = (field: IssueField, message: string) => issues.push({ target: i, field, message: `${label}: ${message}` });
     if (!route.name.trim()) add("name", "name is required");
     if (!route.profileId) add("profileId", "choose a profile");
     if (route.paths.length === 0) add("paths", "add at least one path");
+    for (const path of route.paths) {
+      if (!isRootedPath(path)) add("paths", `"${path}" must be an absolute path or start with ~`);
+      const owner = pathOwner.get(pathKey(path)) ?? i;
+      if (owner !== i) add("paths", `"${path}" is already used by ${cleaned.routes[owner]?.name || `route ${owner + 1}`}`);
+      pathOwner.set(pathKey(path), owner);
+    }
     checkTarget(i, label, route, choices, issues);
   });
   if (cleaned.fallback) {

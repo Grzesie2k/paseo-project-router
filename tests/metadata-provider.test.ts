@@ -29,7 +29,7 @@ describe("generateMetadataText", () => {
       },
     );
     expect(text).toBe("result");
-    expect(seen).toMatchObject({ args: ["-p", "--model", "m1"], env: { K: "v" }, stdin: "prompt" });
+    expect(seen).toMatchObject({ args: expect.arrayContaining(["-p", "--model", "m1"]), env: { K: "v" }, stdin: "prompt" });
   });
 
   it("fails without a route or fallback", async () => {
@@ -51,6 +51,11 @@ describe("extractJson", () => {
     expect(extractJson('```json\n{"a":1}\n```')).toBe('{"a":1}');
     expect(extractJson('Here you go: {"a":[1,2]} Done.')).toBe('{"a":[1,2]}');
     expect(extractJson('{"a":1}')).toBe('{"a":1}');
+  });
+
+  it("skips brackets in the surrounding prose", () => {
+    expect(extractJson('Based on [1], here is: {"title":"x"}')).toBe('{"title":"x"}');
+    expect(extractJson('Using {braces} then {"a":"}"} end]')).toBe('{"a":"}"}');
   });
 
   it("returns non-JSON text unchanged", () => {

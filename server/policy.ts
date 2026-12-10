@@ -20,10 +20,15 @@ export function enforceProvider(
   delete next.modeId;
   delete next.thinkingOptionId;
   delete next.featureValues;
+  delete next.providerOptions;
   if (profile.model !== undefined) next.model = profile.model;
   if (profile.modeId !== undefined) next.modeId = profile.modeId;
   if (profile.thinkingOptionId !== undefined) next.thinkingOptionId = profile.thinkingOptionId;
-  if (profile.featureValues !== undefined) next.featureValues = { ...profile.featureValues };
+  if (profile.options !== undefined) {
+    next.providerOptions = { ...profile.options } as AgentSessionConfig["providerOptions"];
+    // Daemons that show hooks `featureValues` treat a missing copy there as a deletion.
+    next.featureValues = { ...profile.options } as AgentSessionConfig["featureValues"];
+  }
   return next;
 }
 

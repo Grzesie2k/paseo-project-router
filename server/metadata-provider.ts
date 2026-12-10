@@ -22,23 +22,53 @@ export interface MetadataProviderDeps {
 
 type PromptInput = Extract<ProviderInput, { type: "session.prompt" }>;
 
+function parses(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Index just past the bracket that closes the one at `start`, or -1.
+function closingIndex(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === "\\") i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+// Prose can contain brackets of its own, so the longest valid fragment wins.
+function longestJsonFragment(text: string): string | null {
+  let best: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{" && text[i] !== "[") continue;
+    const end = closingIndex(text, i);
+    if (end === -1) continue;
+    const fragment = text.slice(i, end);
+    if (!parses(fragment)) continue;
+    if (!best || fragment.length > best.length) best = fragment;
+    i = end - 1;
+  }
+  return best;
+}
+
 // Models often wrap JSON in code fences or prose; return the bare JSON when it can be found.
 export function extractJson(text: string): string {
-  const candidates = [text.trim()];
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  if (fenced) candidates.push(fenced[1].trim());
-  const open = text.search(/[{[]/);
-  const close = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
-  if (open !== -1 && close > open) candidates.push(text.slice(open, close + 1));
-  for (const candidate of candidates) {
-    try {
-      JSON.parse(candidate);
-      return candidate;
-    } catch {
-      // try the next candidate
-    }
-  }
-  return text;
+  const trimmed = text.trim();
+  if (parses(trimmed)) return trimmed;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1]?.trim();
+  if (fenced && parses(fenced)) return fenced;
+  return longestJsonFragment(text) ?? text;
 }
 
 export async function generateMetadataText(
@@ -59,7 +89,7 @@ export async function generateMetadataText(
 
   deps.log?.(`metadata via ${metadataProvider} for route ${targetLabel(selected)}`);
   const invocation = buildInvocation(adapter, metadataModel, prompt);
-  return (deps.run ?? runInvocation)(invocation, { cwd, signal });
+  return (deps.run ?? runInvocation)(invocation, { signal });
 }
 
 function textOf(input: PromptInput["prompt"]["input"]): string {

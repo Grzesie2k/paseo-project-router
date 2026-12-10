@@ -39,6 +39,30 @@ describe("validateSettings", () => {
   });
 });
 
+describe("path and provider checks", () => {
+  const route = (name: string, ...paths: string[]) => ({ ...emptyRoute(), name, paths, profileId: "p1" });
+  const check = (...routes: ReturnType<typeof route>[]) => validateSettings({ ...base(), routes }, choices);
+
+  it("accepts absolute, home and Windows paths", () => {
+    expect(check(route("a", "/x", "~", "~/y", "C:\\work"))).toEqual([]);
+  });
+
+  it("rejects relative paths", () => {
+    expect(check(route("a", "work/x", "~other"))).toEqual([
+      'Route "a": "work/x" must be an absolute path or start with ~',
+      'Route "a": "~other" must be an absolute path or start with ~',
+    ]);
+  });
+
+  it("rejects one path in two routes", () => {
+    expect(check(route("a", "~/x"), route("b", "~/x/"))).toEqual(['Route "b": "~/x/" is already used by a']);
+  });
+
+  it("does not block saving on a removed provider", () => {
+    expect(check({ ...route("a", "/x"), allowedProviders: ["gone"], metadataProvider: "gone" } as never)).toEqual([]);
+  });
+});
+
 describe("cleanSettings", () => {
   it("drops blank paths and empty metadata fields", () => {
     const route = { ...emptyRoute(), name: "x", paths: [" ~/a ", ""], profileId: "p1", metadataProvider: "", metadataModel: "m" };

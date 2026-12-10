@@ -9,7 +9,7 @@ export interface Profile {
   model?: string;
   modeId?: string;
   thinkingOptionId?: string;
-  featureValues?: Record<string, unknown>;
+  options?: Record<string, unknown>;
 }
 
 export interface ModelEntry {
@@ -57,6 +57,15 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return out;
 }
 
+// Older profiles carry `featureValues`; `options` wins where both name a key.
+function profileOptions(profile: Record<string, unknown>): Pick<Profile, "options"> {
+  const options = {
+    ...(isRecord(profile.featureValues) ? profile.featureValues : {}),
+    ...(isRecord(profile.options) ? profile.options : {}),
+  };
+  return Object.keys(options).length > 0 ? { options } : {};
+}
+
 export function parseConfigView(raw: unknown): PaseoConfigView {
   const root = isRecord(raw) ? raw : {};
   const daemon = isRecord(root.daemon) ? root.daemon : {};
@@ -73,7 +82,7 @@ export function parseConfigView(raw: unknown): PaseoConfigView {
         ...(typeof p.model === "string" ? { model: p.model } : {}),
         ...(typeof p.modeId === "string" ? { modeId: p.modeId } : {}),
         ...(typeof p.thinkingOptionId === "string" ? { thinkingOptionId: p.thinkingOptionId } : {}),
-        ...(isRecord(p.featureValues) ? { featureValues: p.featureValues } : {}),
+        ...profileOptions(p),
       });
     }
   }

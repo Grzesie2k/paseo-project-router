@@ -2,6 +2,7 @@ import type { PluginCleanup } from "@getpaseo/plugin";
 import type { PluginButtonContentProps, PluginClientContext } from "@getpaseo/plugin/client";
 import React from "react";
 import { Text, View } from "react-native";
+import { allPages } from "../shared/agents.js";
 import { noteText, pillLabel, type RouteInfo } from "../shared/describe.js";
 import { describeAgent } from "../shared/rpc.js";
 
@@ -42,10 +43,15 @@ export function contributePills(client: PluginClientContext): PluginCleanup {
 
   async function tick() {
     try {
-      const listed = await client.paseo.agents.list();
+      const entries = await allPages((cursor) =>
+        client.paseo.agents.list({
+          filter: { statuses: ["initializing", "idle", "running", "error"] },
+          page: { limit: 200, cursor },
+        }),
+      );
       const live = new Map<string, string>();
-      for (const { agent } of listed.entries) {
-        if (agent?.id && agent.workspaceId && agent.status !== "closed") live.set(agent.id, agent.workspaceId);
+      for (const { agent } of entries) {
+        if (agent?.id && agent.workspaceId) live.set(agent.id, agent.workspaceId);
       }
 
       for (const [agentId, pill] of [...pills]) {
