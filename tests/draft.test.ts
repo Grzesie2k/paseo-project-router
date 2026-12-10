@@ -30,7 +30,33 @@ describe("syncDraft", () => {
     expect(same({ a: 1, b: { c: 2, d: 3 } }, { b: { d: 3, c: 2 }, a: 1 })).toBe(true);
   });
 
-  it("matches stored routes to draft ids by name", () => {
-    expect(matchUids(values("b", "new").routes, values("a", "b").routes, ["u1", "u2"], () => "u3")).toEqual(["u2", "u3"]);
+});
+
+describe("matchUids", () => {
+  let n = 0;
+  const fresh = () => `new${n++}`;
+  const base = { routes: [route("Work", "/w"), route("Home", "/h")], uids: ["u1", "u2"] };
+  const match = (storedRoutes: ReturnType<typeof route>[], draft = base) => {
+    n = 0;
+    return matchUids(storedRoutes, base, draft, fresh);
+  };
+
+  it("keeps the id of a route renamed in the draft", () => {
+    const draft = { routes: [route("Renamed", "/w"), base.routes[1]!], uids: base.uids };
+    expect(match([route("Work", "/w"), route("Home", "/h2")], draft)).toEqual(["u1", "u2"]);
+  });
+
+  it("is not misled by names swapped in the draft", () => {
+    const draft = { routes: [route("Home", "/w"), route("Work", "/h")], uids: base.uids };
+    expect(match(base.routes, draft)).toEqual(["u1", "u2"]);
+  });
+
+  it("falls back to paths for a route renamed elsewhere", () => {
+    expect(match([route("Office", "/w"), route("Other", "/o")])).toEqual(["u1", "new0"]);
+  });
+
+  it("pairs a route added on both sides", () => {
+    const draft = { routes: [...base.routes, route("New", "/mine")], uids: ["u1", "u2", "u3"] };
+    expect(match([route("New", "/theirs")], draft)).toEqual(["u3"]);
   });
 });

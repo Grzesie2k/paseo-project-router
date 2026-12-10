@@ -93,7 +93,16 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   // Moves the draft onto the stored settings without touching what is being edited.
   const rebase = (snapshot: Snapshot) => {
     const own = submitted.current && sameSettings(submitted.current.values, snapshot.values);
-    setStoredUids(own ? submitted.current!.uids : matchUids(snapshot.values.routes, draft?.routes ?? [], uids, nextUid));
+    setStoredUids(
+      own
+        ? submitted.current!.uids
+        : matchUids(
+            snapshot.values.routes,
+            { routes: base?.values.routes ?? [], uids: storedUids },
+            { routes: draft?.routes ?? [], uids },
+            nextUid,
+          ),
+    );
     submitted.current = null;
     setBase(snapshot);
   };
