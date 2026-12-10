@@ -55,16 +55,25 @@ export function isPlainDirectory(error: unknown): error is GitError {
   );
 }
 
-// Only a ".git" file (linked worktree, submodule) can place a directory in a repository elsewhere.
-export function mayBelongElsewhere(cwd: string): boolean {
+// The closest ".git" at or above a directory; anything unreadable counts as a file.
+function nearestDotGit(cwd: string): "directory" | "file" | undefined {
   for (let dir = canonical(cwd); ; dir = dirname(dir)) {
     try {
-      return !statSync(join(dir, ".git")).isDirectory();
+      return statSync(join(dir, ".git")).isDirectory() ? "directory" : "file";
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "file";
     }
-    if (dirname(dir) === dir) return false;
+    if (dirname(dir) === dir) return undefined;
   }
+}
+
+export function hasDotGit(cwd: string): boolean {
+  return nearestDotGit(cwd) !== undefined;
+}
+
+// Only a ".git" file (linked worktree, submodule) can place a directory in a repository elsewhere.
+export function mayBelongElsewhere(cwd: string): boolean {
+  return nearestDotGit(cwd) === "file";
 }
 
 // The checkout that owns a git dir not named ".git": a submodule or a separate git dir.

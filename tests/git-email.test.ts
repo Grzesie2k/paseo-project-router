@@ -198,6 +198,16 @@ describe("git is left alone", () => {
     await expect(create("good", plain)).resolves.toBeDefined();
   });
 
+  it("in a directory without a repository even when git itself fails", async () => {
+    const plain = join(dir, "plain-broken");
+    mkdirSync(plain, { recursive: true });
+    writeFileSync(join(dir, "gitconfig"), "[broken\n");
+    use("block");
+    await expect(create("good", plain)).resolves.toBeDefined();
+    await expect(open({ cwd: plain })).resolves.toBeUndefined();
+    await expect(create()).rejects.toThrow(/cannot verify/);
+  });
+
   it("when git cannot tell which repository a worktree belongs to", async () => {
     git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init");
     const tree = `${repo}-wt`;

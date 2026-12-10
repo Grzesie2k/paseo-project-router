@@ -1,4 +1,4 @@
-import { git, GitError, isPlainDirectory } from "./routing.js";
+import { git, GitError, hasDotGit, isPlainDirectory } from "./routing.js";
 
 export interface EmailCheck {
   matches: boolean;
@@ -26,7 +26,8 @@ export async function checkGitEmail(cwd: string, expected: string): Promise<Emai
   try {
     await git(cwd, ["rev-parse", "--git-common-dir"]);
   } catch (error) {
-    if (isPlainDirectory(error)) return null;
+    // a failing git must not hold up a directory that shows no sign of a repository
+    if (isPlainDirectory(error) || !hasDotGit(cwd)) return null;
     throw error;
   }
   const current = await effectiveEmail(cwd);
