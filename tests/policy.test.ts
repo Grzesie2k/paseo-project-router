@@ -9,7 +9,7 @@ const profile: Profile = {
   model: "model-a",
   modeId: "mode-a",
   thinkingOptionId: "high",
-  featureValues: { fast: true },
+  options: { fast: true },
 };
 
 const route = settingsSchema.parse({
@@ -22,6 +22,7 @@ const base = {
   model: "model-b",
   modeId: "mode-b",
   thinkingOptionId: "low",
+  providerOptions: { other: 1 },
   featureValues: { other: 1 },
 };
 
@@ -33,6 +34,7 @@ describe("enforceProvider", () => {
       model: "model-a",
       modeId: "mode-a",
       thinkingOptionId: "high",
+      providerOptions: { fast: true },
       featureValues: { fast: true },
     });
   });
