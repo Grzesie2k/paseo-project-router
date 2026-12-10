@@ -28,14 +28,20 @@ function profileText(target: Target, choices: Choices): string {
   return choices.profiles.find((p) => p.id === target.profileId)?.name ?? `${target.profileId} (not found)`;
 }
 
+function providerText(id: string, choices: Choices): string {
+  const known = choices.providers.find((p) => p.id === id);
+  if (known) return known.label;
+  return choices.providers.length ? `${id} (not configured)` : id;
+}
+
 function allowedText(target: Target, choices: Choices): string {
   if (target.allowedProviders.length === 0) return "Profile's only";
-  return target.allowedProviders.map((id) => choices.providers.find((p) => p.id === id)?.label ?? id).join(", ");
+  return target.allowedProviders.map((id) => providerText(id, choices)).join(", ");
 }
 
 function metadataText(target: Target, choices: Choices): string {
   if (!target.metadataProvider) return NONE;
-  const label = choices.providers.find((p) => p.id === target.metadataProvider)?.label ?? target.metadataProvider;
+  const label = providerText(target.metadataProvider, choices);
   return target.metadataModel?.trim() ? `${label} / ${target.metadataModel.trim()}` : label;
 }
 
