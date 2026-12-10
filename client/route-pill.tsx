@@ -3,7 +3,7 @@ import type { PluginButtonContentProps, PluginClientContext } from "@getpaseo/pl
 import React from "react";
 import { Text, View } from "react-native";
 import { allPages } from "../shared/agents.js";
-import { noteText, pillLabel, type RouteInfo } from "../shared/describe.js";
+import { gitEmailText, noteText, pillLabel, type RouteInfo } from "../shared/describe.js";
 import { describeAgent } from "../shared/rpc.js";
 
 const POLL_MS = 5000;
@@ -30,6 +30,7 @@ function Details(props: PluginButtonContentProps) {
       {row("Profile", info.profile)}
       {row("Provider", info.provider)}
       {info.switchedFrom ? row("Switched", `from ${info.switchedFrom}`) : null}
+      {info.gitEmail ? row("Git", gitEmailText(info.gitEmail)) : null}
     </View>
   );
 }

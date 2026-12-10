@@ -7,6 +7,8 @@ const target = {
   allowedProviders: z.array(z.string().min(1)).default([]),
   metadataProvider: z.string().optional(),
   metadataModel: z.string().optional(),
+  // Absent means git is left alone.
+  gitEmail: z.string().trim().min(1).optional(),
 };
 
 export const routeSchema = z.object({

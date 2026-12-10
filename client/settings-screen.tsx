@@ -266,8 +266,8 @@ export function RoutingSettingsScreen({ theme, layout }: PluginSurfaceProps) {
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
           <SettingsSection title="Enforcement">
             <SettingsSelect
-              label="When a provider is not allowed"
-              hint="Switch replaces it with the route's profile. Block refuses to start the agent and says why."
+              label="When the provider or git email does not match"
+              hint="Switch uses the route's profile and sets its git email in the repository. Block refuses to start the agent and says why."
               value={draft.enforcement}
               options={[
                 { label: "Off", value: "off" },

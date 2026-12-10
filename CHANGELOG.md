@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Routes and the fallback accept an optional `gitEmail`. Depending on the enforcement mode the repository's `user.email` is set to it, or an agent with another email is refused.
 - Metadata generation runs in an empty temporary directory and stops the whole process group on timeout. Claude providers get tools, hooks and MCP servers disabled; opencode gets every permission denied, while its global MCP servers and plugins still load.
 - Enforcement also checks provider switch, import, resume and reload.
 - Profile `options` are applied when switching providers.

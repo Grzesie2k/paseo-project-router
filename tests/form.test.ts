@@ -94,3 +94,24 @@ describe("validateIssues", () => {
     expect(dupes.map((i) => i.target)).toEqual([1]);
   });
 });
+
+describe("gitEmail", () => {
+  const route = (gitEmail: string) => ({ name: "x", paths: ["/x"], profileId: "p1", allowedProviders: [], gitEmail });
+  const withEmail = (gitEmail: string) => ({ ...base(), routes: [route(gitEmail)] });
+
+  it("is trimmed, and dropped when blank", () => {
+    expect(cleanSettings(withEmail(" a@example.com ")).routes[0]!.gitEmail).toBe("a@example.com");
+    expect(cleanSettings(withEmail("  ")).routes[0]).not.toHaveProperty("gitEmail");
+  });
+
+  it("must look like an address, also without choices", () => {
+    expect(validateSettings(withEmail("a@example.com"), null)).toEqual([]);
+    for (const bad of ["a", "a b@c", "Name <a@example.com>"]) {
+      expect(validateIssues(withEmail(bad), null)).toContainEqual(expect.objectContaining({ target: 0, field: "gitEmail" }));
+    }
+    const fallback = { ...emptyFallback(), profileId: "p1", gitEmail: "nope" };
+    expect(validateIssues({ ...base(), fallback }, choices)).toContainEqual(
+      expect.objectContaining({ target: "fallback", field: "gitEmail" }),
+    );
+  });
+});
