@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customCandidate, describeModel, filterModels } from "../shared/models.js";
+import { commitText, customCandidate, describeModel, filterModels, initialChoice, pickerChoices } from "../shared/models.js";
 
 const models = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
@@ -39,5 +39,27 @@ describe("customCandidate", () => {
     expect(customCandidate(models, " my-model ")).toBe("my-model");
     expect(customCandidate(models, "acme/fast")).toBeNull();
     expect(customCandidate(models, "")).toBeNull();
+  });
+});
+
+describe("model picker", () => {
+  const catalog = [
+    { id: "gpt-5-mini", label: "GPT-5 mini" },
+    { id: "gpt-5-codex", label: "GPT-5 Codex" },
+  ];
+
+  it("highlights the saved value on open", () => {
+    const list = pickerChoices(catalog, "", "gpt-5-codex");
+    expect(list[initialChoice(list, "gpt-5-codex")]?.value).toBe("gpt-5-codex");
+    const custom = pickerChoices(catalog, "", "my-model");
+    expect(custom[initialChoice(custom, "my-model")]?.value).toBe("my-model");
+    expect(initialChoice(pickerChoices(catalog, "", undefined), undefined)).toBe(0);
+  });
+
+  it("puts what was typed first", () => {
+    expect(pickerChoices(catalog, "gpt-5", undefined)[0]?.value).toBe("gpt-5");
+    expect(pickerChoices(catalog, "gpt-5 codex", undefined)[0]?.value).toBe("gpt-5-codex");
+    expect(commitText(catalog, " gpt-5 ")).toBe("gpt-5");
+    expect(commitText(catalog, "GPT-5-MINI")).toBe("gpt-5-mini");
   });
 });

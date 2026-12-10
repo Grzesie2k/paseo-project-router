@@ -2,7 +2,14 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import React from "react";
 import { Dimensions, Pressable, Text, View } from "react-native";
-import { customCandidate, describeModel, filterModels, type ModelOption } from "../shared/models.js";
+import {
+  commitText,
+  describeModel,
+  initialChoice,
+  pickerChoices,
+  type ModelChoice,
+  type ModelOption,
+} from "../shared/models.js";
 
 type ButtonKind = "primary" | "secondary" | "danger";
 
@@ -138,17 +145,16 @@ interface ModelPickerProps {
   onChange(next: string | undefined): void;
 }
 
-interface Choice {
-  key: string;
-  label: string;
-  hint?: string;
-  value: string | undefined;
-}
-
 export function ModelPicker({ theme, models, value, onChange }: ModelPickerProps) {
   const c = theme.colors;
   const [open, setOpen] = React.useState(false);
-  const [query, setQuery] = React.useState("");
+  const [query, setQueryState] = React.useState("");
+  // Read by onBlur, which can run before the state it follows is rendered.
+  const typed = React.useRef("");
+  const setQuery = (text: string) => {
+    typed.current = text;
+    setQueryState(text);
+  };
   const [active, setActive] = React.useState(0);
   const [up, setUp] = React.useState(false);
   const closeTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -156,19 +162,14 @@ export function ModelPicker({ theme, models, value, onChange }: ModelPickerProps
 
   const current = describeModel(models, value);
   const shown = open ? query : current.text ? (current.inCatalog ? current.text : `${current.text} (not in catalog)`) : "";
-  const matches = filterModels(models, query);
-  const custom = customCandidate(models, query);
-  const choices: Choice[] = [
-    ...(query.trim() ? [] : [{ key: "default", label: "Provider default", value: undefined }]),
-    ...matches.map((m) => ({ key: m.id, label: m.label, hint: m.id === m.label ? undefined : m.id, value: m.id })),
-    ...(custom ? [{ key: "custom", label: `Use "${custom}" as model id`, value: custom }] : []),
-  ];
+  const choices = pickerChoices(models, query, value);
 
   const close = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
     setOpen(false);
     setQuery("");
   };
-  const pick = (choice: Choice | undefined) => {
+  const pick = (choice: ModelChoice | undefined) => {
     if (choice) onChange(choice.value);
     close();
   };
@@ -190,9 +191,10 @@ export function ModelPicker({ theme, models, value, onChange }: ModelPickerProps
             setUp(below < LIST_HEIGHT && y > below);
           });
           setOpen(true);
-          setActive(0);
+          setActive(initialChoice(pickerChoices(models, "", value), value));
         }}
         onBlur={() => {
+          if (typed.current.trim()) onChange(commitText(models, typed.current));
           // Let a press on a result land before the list disappears.
           closeTimer.current = setTimeout(close, 150);
         }}
@@ -242,9 +244,9 @@ export function ModelPicker({ theme, models, value, onChange }: ModelPickerProps
           }}
         >
           <ScrollView keyboardShouldPersistTaps="always" nestedScrollEnabled>
-            {matches.length === 0 && !custom ? (
+            {models.length === 0 && !query.trim() ? (
               <Text style={{ color: c.foregroundMuted, fontSize: 13, padding: 10 }}>
-                {models.length === 0 ? "No models listed for this provider. Type a model id." : "No matching models"}
+                No models listed for this provider. Type a model id.
               </Text>
             ) : null}
             {choices.map((choice, i) => (
