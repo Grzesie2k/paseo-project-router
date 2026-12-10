@@ -67,11 +67,13 @@ A route or the fallback with `gitEmail` also has the agent's repository checked,
 - `provider`: if the email is empty or different, the plugin runs `git config --local user.email <gitEmail>` and the timeline note shows the previous value. The repository config is shared, so this also applies to the main checkout and all its worktrees. In a submodule only the submodule's config is written.
 - `block`: an empty or different email refuses the agent, naming the expected and the current address. Nothing is written.
 
-It applies to new agents and to provider switch, import, resume and reload. After those, the note appears at the agent's next turn. A provider refused by `block` is reported first, and a provider that `provider` mode cannot replace (see [Enforcement](#enforcement)) does not stop the email from being set. History loading and `metadata-router` are skipped. Directories outside a git repository are left alone and never refused because of `gitEmail`, even when git itself fails there.
+`author.email` and `committer.email` outrank `user.email`, so either one holding another address counts as a mismatch. The plugin never writes them: `block` refuses, and `provider` still sets `user.email` and reports "git email NOT set".
+
+It applies to new agents and to provider switch, import, resume and reload. After those, the note appears at the agent's next turn. A provider refused by `block` is reported first, and a provider that `provider` mode cannot replace (see [Enforcement](#enforcement)) does not stop the email from being set. History loading and `metadata-router` are skipped. Directories outside a git repository are left alone and never refused because of `gitEmail`, even when git itself fails there. In a repository where git cannot be run or read, `block` refuses.
 
 If the email cannot be set (for example `config.worktree` overrides it, or the config holds several values), the repository config is restored, and `provider` mode lets the agent through with a warning and a "git email NOT set" note; `block` mode never writes. The same warning, without a write, applies in `provider` mode when git cannot tell which repository the directory belongs to. A missing profile or unreadable Paseo config does not stop `provider` mode from setting the email.
 
-The plugin does not set `GIT_AUTHOR_EMAIL` or `GIT_COMMITTER_EMAIL`. If those variables, `author.email`, `committer.email` or `git commit --author` are in effect, commits can still carry another address.
+The plugin does not set `GIT_AUTHOR_EMAIL` or `GIT_COMMITTER_EMAIL`. If those variables, `git -c` or `git commit --author` are in effect, commits can still carry another address. Other repositories the agent commits in during a session are not checked.
 
 ## Metadata generation
 

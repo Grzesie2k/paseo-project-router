@@ -163,16 +163,17 @@ export default function contribute(server: PluginServerContext) {
     if (!expected) return;
     const where = `route ${rule.route}`;
     let current: string | undefined;
+    let override: { key: string; value: string } | undefined;
+    // Whether user.email now holds the expected address because of this call.
+    let written = false;
     try {
       const check = await checkGitEmail(cwd, expected);
       if (!check || check.matches) return;
-      current = check.current;
-      if (mode === "provider" && rule.certain) {
-        if (await writeGitEmail(cwd, expected)) {
-          console.info(`[project-router] ${where}: git user.email ${current ?? "(unset)"} -> ${expected} in ${cwd}`);
-          return { expected, previous: current };
-        }
-        console.warn(`[project-router] ${where}: git user.email in ${cwd} is still not ${expected} after writing it`);
+      ({ current, override } = check);
+      if (mode === "provider" && rule.certain && current !== expected) {
+        written = await writeGitEmail(cwd, expected);
+        if (written) console.info(`[project-router] ${where}: git user.email ${current ?? "(unset)"} -> ${expected} in ${cwd}`);
+        else console.warn(`[project-router] ${where}: git user.email in ${cwd} is still not ${expected} after writing it`);
       }
     } catch (error) {
       const reason = `git user.email in ${cwd}: ${error instanceof Error ? error.message : String(error)}`;
@@ -181,11 +182,12 @@ export default function contribute(server: PluginServerContext) {
       return { expected, previous: current, failed: true };
     }
     if (mode === "block") {
-      const message = emailBlockMessage(expected, current, rule.route, rule.fallback);
+      const message = emailBlockMessage(expected, override?.value ?? current, rule.route, rule.fallback, override?.key);
       console.info(`[project-router] ${message}`);
       throw new Error(message);
     }
-    return { expected, previous: current, failed: true };
+    if (override) console.warn(`[project-router] ${where}: ${override.key} in ${cwd} overrides user.email`);
+    return { expected, previous: current, ...(written ? {} : { failed: true }), ...(override ? { override } : {}) };
   }
 
   server.before("agent.create", async ({ request }, { paseo }) => {
@@ -251,6 +253,8 @@ export default function contribute(server: PluginServerContext) {
     }
 
     if (request.purpose === "history" || request.provider === METADATA_PROVIDER_ID) return stripped;
+    // This opening checks again, so an older failure must not be reported after it.
+    if (unsentNotes.get(request.agentId)?.gitEmail?.failed) unsentNotes.delete(request.agentId);
     // The record describes the provider the agent was created on.
     const known = byAgent.get(request.agentId);
     if (known && known.provider !== request.provider) byAgent.delete(request.agentId);

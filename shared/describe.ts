@@ -8,13 +8,22 @@ export const routeInfoSchema = z.object({
   switchedFrom: z.string().optional(),
   // Present when the repository's email was written, or should have been and was not.
   gitEmail: z
-    .object({ expected: z.string(), previous: z.string().optional(), failed: z.boolean().optional() })
+    .object({
+      expected: z.string(),
+      previous: z.string().optional(),
+      failed: z.boolean().optional(),
+      override: z.object({ key: z.string(), value: z.string() }).optional(),
+    })
     .optional(),
 });
 
 export type RouteInfo = z.output<typeof routeInfoSchema>;
 
-export function gitEmailText({ expected, previous, failed }: NonNullable<RouteInfo["gitEmail"]>): string {
+export function gitEmailText({ expected, previous, failed, override }: NonNullable<RouteInfo["gitEmail"]>): string {
+  if (override) {
+    const written = failed ? "" : `; user.email set${previous ? ` (was ${previous})` : ""}`;
+    return `git email NOT set to ${expected}: ${override.key} is ${override.value}${written}`;
+  }
   if (failed) return `git email NOT set to ${expected}${previous ? ` (still ${previous})` : ""}`;
   return `git email set to ${expected}${previous ? ` (was ${previous})` : ""}`;
 }
@@ -64,8 +73,14 @@ export function blockMessage(provider: string, route: string, fallback: boolean,
   return `Provider ${provider} is not allowed in this project (${where}). Use profile ${profile}.`;
 }
 
-export function emailBlockMessage(expected: string, current: string | undefined, route: string, fallback: boolean): string {
+export function emailBlockMessage(
+  expected: string,
+  current: string | undefined,
+  route: string,
+  fallback: boolean,
+  key = "user.email",
+): string {
   const where = fallback ? "fallback" : `route ${route}`;
   const found = current ? `is ${current}` : "is not set";
-  return `Git user.email in this project (${where}) must be ${expected}, but it ${found}.`;
+  return `Git ${key} in this project (${where}) must be ${expected}, but it ${found}.`;
 }

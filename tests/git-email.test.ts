@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import contribute from "../index.server.js";
 import { timelineLine } from "../shared/describe.js";
 import { settingsSchema } from "../shared/settings.js";
+import { writeGitEmail } from "../server/git-email.js";
 
 const WANT = "want@example.com";
 let dir: string;
@@ -21,14 +22,18 @@ const local = () => {
 };
 const configText = () => readFileSync(join(repo, ".git/config"), "utf8");
 
-beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "router-email-"));
-  // Neither the developer's global nor the system git config may be read or changed.
+// Neither the developer's global nor the system git config may be read or changed.
+function stubGitEnv() {
   vi.stubEnv("HOME", dir);
   vi.stubEnv("XDG_CONFIG_HOME", join(dir, "xdg"));
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, "gitconfig"));
   vi.stubEnv("PASEO_HOME", dir);
+}
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "router-email-"));
+  stubGitEnv();
   writeFileSync(join(dir, "config.json"), JSON.stringify({ daemon: { agentProfiles: [{ id: "p", provider: "good" }] } }));
 });
 
@@ -222,5 +227,127 @@ describe("git is left alone", () => {
     };
     await expect(create("good", tree)).rejects.toThrow(/cannot verify/);
     expect(configText()).toBe("[broken\n");
+  });
+});
+
+const commit = (cwd: string) =>
+  git(cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+
+describe("author.email and committer.email", () => {
+  for (const key of ["author.email", "committer.email"]) {
+    it(`${key} is refused by block and reported by provider`, async () => {
+      git(repo, "config", "user.email", "old@example.com");
+      git(repo, "config", key, "other@example.com");
+      use("block");
+      await expect(create()).rejects.toThrow(`Git ${key} in this project (fallback) must be ${WANT}, but it is other@example.com`);
+      use("provider");
+      await open();
+      expect(local()).toBe(WANT);
+      await turn();
+      expect(timelineLine(notes[0].data)).toContain(`NOT set to ${WANT}: ${key} is other@example.com; user.email set (was old@example.com)`);
+    });
+  }
+});
+
+describe("shared and nested repositories", () => {
+  it("writes the shared config from a linked worktree", async () => {
+    commit(repo);
+    const tree = `${repo}-wt`;
+    git(repo, "worktree", "add", "-q", "-b", "w", tree);
+    use("provider");
+    await create("good", tree);
+    expect(local()).toBe(WANT);
+  });
+
+  it("writes only the submodule's config in a submodule", async () => {
+    const source = mkdtempSync(join(dir, "source-"));
+    git(source, "init", "-q");
+    commit(source);
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "sub");
+    use("provider");
+    await create("good", join(repo, "sub"));
+    expect(git(join(repo, "sub"), "config", "--local", "user.email")).toBe(WANT);
+    expect(local()).toBeUndefined();
+  });
+
+  it("restores the original value after concurrent writes that do not take effect", async () => {
+    git(repo, "config", "extensions.worktreeConfig", "true");
+    git(repo, "config", "--worktree", "user.email", "tree@example.com");
+    git(repo, "config", "--local", "user.email", "old@example.com");
+    const results = await Promise.all(Array.from({ length: 5 }, () => writeGitEmail(repo, WANT)));
+    expect(results).toEqual([false, false, false, false, false]);
+    expect(local()).toBe("old@example.com");
+  });
+
+  it("waits for a config lock to be released", async () => {
+    const lock = join(repo, ".git/config.lock");
+    writeFileSync(lock, "");
+    setTimeout(() => rmSync(lock), 80);
+    await expect(writeGitEmail(repo, WANT)).resolves.toBe(true);
+  });
+});
+
+describe("a repository git cannot be asked about", () => {
+  it("is refused by block when git cannot be run", async () => {
+    use("block");
+    vi.stubEnv("PATH", join(dir, "no-such"));
+    try {
+      await expect(create()).rejects.toThrow(/cannot verify/);
+    } finally {
+      vi.unstubAllEnvs();
+      stubGitEnv();
+    }
+  });
+
+  it("is refused by block when bare and broken", async () => {
+    const bare = mkdtempSync(join(dir, "bare-"));
+    git(bare, "init", "-q", "--bare");
+    writeFileSync(join(bare, "config"), "[broken\n");
+    use("block");
+    await expect(create("good", bare)).rejects.toThrow(/cannot verify/);
+  });
+});
+
+describe("opening an agent", () => {
+  it.each(["import", "refresh", "create"])("refuses a missing email on %s, also after a provider switch", async (reason) => {
+    use("block");
+    await expect(open({ reason })).rejects.toThrow(/is not set/);
+  });
+
+  it.each(["import", "refresh"])("sets the email on %s", async (reason) => {
+    use("provider");
+    await open({ reason });
+    expect(local()).toBe(WANT);
+  });
+
+  it("drops an unsent failure that a later opening resolved", async () => {
+    git(repo, "config", "author.email", "other@example.com");
+    git(repo, "config", "user.email", WANT);
+    use("provider");
+    await open();
+    git(repo, "config", "--unset", "author.email");
+    await open();
+    await turn();
+    expect(notes).toEqual([]);
+  });
+});
+
+describe("routes", () => {
+  const routed = (gitEmail?: string) => ({
+    status: "ready",
+    values: settingsSchema.parse({
+      enforcement: "provider",
+      routes: [{ name: "r", paths: [repo], profileId: "p", gitEmail }],
+      fallback: { profileId: "p", gitEmail: WANT },
+    }),
+  });
+
+  it("use their own email, not the fallback's", async () => {
+    state = routed();
+    await create();
+    expect(local()).toBeUndefined();
+    state = routed("route@example.com");
+    await create();
+    expect(local()).toBe("route@example.com");
   });
 });
