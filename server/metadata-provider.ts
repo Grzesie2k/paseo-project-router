@@ -31,9 +31,9 @@ function parses(text: string): boolean {
   }
 }
 
-// Index just past the bracket that closes the one at `start`, or -1.
-function closingIndex(text: string, start: number): number {
-  let depth = 0;
+// Records where each bracket seen outside strings closes (-1 if never), so none is scanned twice.
+function matchBrackets(text: string, start: number, ends: Map<number, number>): void {
+  const open: number[] = [];
   let inString = false;
   for (let i = start; i < text.length; i++) {
     const c = text[i];
@@ -41,34 +41,51 @@ function closingIndex(text: string, start: number): number {
       if (c === "\\") i++;
       else if (c === '"') inString = false;
     } else if (c === '"') inString = true;
-    else if (c === "{" || c === "[") depth++;
-    else if ((c === "}" || c === "]") && --depth === 0) return i + 1;
+    else if (c === "{" || c === "[") open.push(i);
+    else if (c === "}" || c === "]") {
+      ends.set(open.pop()!, i + 1);
+      if (open.length === 0) return;
+    }
   }
-  return -1;
+  for (const i of open) ends.set(i, -1);
 }
 
-// Prose can contain brackets of its own, so the longest valid fragment wins.
-function longestJsonFragment(text: string): string | null {
-  let best: string | null = null;
+function jsonFragments(text: string): string[] {
+  const fragments: string[] = [];
+  const ends = new Map<number, number>();
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "{" && text[i] !== "[") continue;
-    const end = closingIndex(text, i);
+    if (!ends.has(i)) matchBrackets(text, i, ends);
+    const end = ends.get(i)!;
     if (end === -1) continue;
     const fragment = text.slice(i, end);
     if (!parses(fragment)) continue;
-    if (!best || fragment.length > best.length) best = fragment;
+    fragments.push(fragment);
     i = end - 1;
   }
-  return best;
+  return fragments;
+}
+
+// Higher means closer to what the schema asks for: the right kind of value, then its required keys.
+function fit(fragment: string, schema: unknown): number {
+  const { type, required } = (schema ?? {}) as { type?: unknown; required?: unknown };
+  const value = JSON.parse(fragment) as object;
+  if (Array.isArray(value)) return type === "array" ? 1 : 0;
+  const keys = Array.isArray(required) ? required.filter((k) => Object.hasOwn(value, String(k))).length : 0;
+  return (type === "array" ? 0 : 1) + keys;
 }
 
 // Models often wrap JSON in code fences or prose; return the bare JSON when it can be found.
-export function extractJson(text: string): string {
+// Prose can hold examples of its own, so the best fit wins and the last one breaks a tie.
+export function extractJson(text: string, schema?: unknown): string {
   const trimmed = text.trim();
   if (parses(trimmed)) return trimmed;
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1]?.trim();
-  if (fenced && parses(fenced)) return fenced;
-  return longestJsonFragment(text) ?? text;
+  let best: { fragment: string; score: number } | null = null;
+  for (const fragment of jsonFragments(text)) {
+    const score = fit(fragment, schema);
+    if (!best || score >= best.score) best = { fragment, score };
+  }
+  return best?.fragment ?? text;
 }
 
 export async function generateMetadataText(
@@ -131,7 +148,7 @@ export function createMetadataConnection(deps: MetadataProviderDeps): ProviderCo
     try {
       const prompt = withSchema(textOf(input.prompt.input), input.prompt.outputSchema);
       const output = await generateMetadataText(session.cwd, prompt, deps, abort.signal);
-      const text = input.prompt.outputSchema === undefined ? output : extractJson(output);
+      const text = input.prompt.outputSchema === undefined ? output : extractJson(output, input.prompt.outputSchema);
       emit({
         type: "timeline.item",
         sessionId,
