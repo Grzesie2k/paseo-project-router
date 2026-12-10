@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -58,6 +58,68 @@ describe("routing", () => {
     git(sub, "commit", "-q", "--allow-empty", "-m", "init");
     git(join(home, "work/acme"), "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/sub");
     expect(await nameOf(join(home, "work/acme/vendor/sub"))).toBe("acme");
+  });
+
+  const rootRepo = (path: string) => {
+    mkdirSync(path, { recursive: true });
+    git(path, "init", "-q");
+    git(path, "commit", "-q", "--allow-empty", "-m", "init");
+  };
+
+  it("routes a worktree of a submodule like the main checkout", async () => {
+    const wt = join(home, "scratch/sub-wt");
+    git(join(home, "work/acme/vendor/sub"), "worktree", "add", "-q", "-b", "sub-feature", wt);
+    expect(await nameOf(wt)).toBe("acme");
+  });
+
+  it("routes a submodule inside a superproject worktree like the main checkout", async () => {
+    git(join(home, "work/acme"), "commit", "-q", "-m", "add submodule");
+    const wt = join(home, "scratch/super-wt");
+    git(join(home, "work/acme"), "worktree", "add", "-q", "-b", "super-feature", wt);
+    git(wt, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+    expect(await nameOf(join(wt, "vendor/sub"))).toBe("acme");
+  });
+
+  it("routes a checkout with a separate git dir by the checkout", async () => {
+    const checkout = join(home, "oss/separate");
+    mkdirSync(checkout, { recursive: true });
+    git(checkout, "init", "-q", "--separate-git-dir", join(home, "scratch/separate.git"));
+    expect(await nameOf(checkout)).toBe("oss");
+  });
+
+  it("routes a worktree of a bare repository by the repository", async () => {
+    const source = join(home, "scratch/bare-src");
+    rootRepo(source);
+    git(source, "clone", "-q", "--bare", source, join(home, "oss/bare.git"));
+    const wt = join(home, "scratch/bare-wt");
+    git(join(home, "oss/bare.git"), "worktree", "add", "-q", "-b", "w", wt);
+    expect(await nameOf(wt)).toBe("oss");
+  });
+
+  it("ignores an inherited GIT_DIR", async () => {
+    process.env.GIT_DIR = join(home, "oss/lib/.git");
+    try {
+      expect(await nameOf(join(home, "work/acme"))).toBe("acme");
+    } finally {
+      delete process.env.GIT_DIR;
+    }
+  });
+
+  it("reports a git failure instead of treating the directory as plain", async () => {
+    const broken = join(home, "scratch/broken");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, ".git"), "garbage\n");
+    await expect(nameOf(broken)).rejects.toThrow(/git rev-parse failed/);
+  });
+
+  it("ignores relative rule paths", async () => {
+    const s = settingsSchema.parse({ routes: [{ name: "rel", paths: ["."], profileId: "p" }] });
+    expect(await nameOf(process.cwd(), s)).toBeNull();
+  });
+
+  it.skipIf(!existsSync(tmpdir().toUpperCase()))("matches a rule written in another letter case", async () => {
+    const s = settingsSchema.parse({ routes: [{ name: "case", paths: ["~/Work/ACME"], profileId: "p" }] });
+    expect(await nameOf(join(home, "work/acme"), s)).toBe("case");
   });
 
   it("returns null for a path outside every route without fallback", async () => {

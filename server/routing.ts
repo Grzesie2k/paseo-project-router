@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Fallback, Route, RoutingSettings, Target } from "../shared/settings.js";
 
 export function expandHome(path: string, home: string = homedir()): string {
@@ -10,10 +10,11 @@ export function expandHome(path: string, home: string = homedir()): string {
   return path;
 }
 
+// The native realpath also restores the on-disk letter case on case-insensitive volumes.
 function canonical(path: string, home?: string): string {
   const abs = resolve(expandHome(path, home));
   try {
-    return realpathSync(abs);
+    return realpathSync.native(abs);
   } catch {
     return abs;
   }
@@ -23,22 +24,65 @@ function covers(prefix: string, path: string): boolean {
   return path === prefix || path.startsWith(prefix.endsWith(sep) ? prefix : prefix + sep);
 }
 
+class GitError extends Error {
+  constructor(
+    readonly code: unknown,
+    readonly stderr: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GitError";
+  }
+}
+
 function git(cwd: string, args: string[]): Promise<string> {
-  return new Promise((done) => {
-    execFile("git", args, { cwd, timeout: 5000 }, (error, stdout) => done(error ? "" : stdout.trim()));
+  // Inherited repository variables would answer for another repository than the one in cwd.
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_COMMON_DIR: _common, ...env } = process.env;
+  return new Promise((done, fail) => {
+    execFile("git", args, { cwd, timeout: 5000, env: { ...env, LC_ALL: "C" } }, (error, stdout, stderr) => {
+      if (!error) return done(stdout.trim());
+      const detail = stderr.trim().split("\n")[0] || error.message;
+      fail(new GitError(error.code, stderr, `git ${args[0]} failed in ${cwd}: ${detail}`));
+    });
   });
 }
 
-// Worktrees share the common git dir with the main repo, so their root is the main checkout.
-export async function resolveProjectRoot(cwd: string): Promise<string> {
-  const common = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (!common) return canonical(cwd);
-  if (basename(common) === ".git") return canonical(dirname(common));
-  // A submodule keeps its git dir under the superproject's .git/modules; a bare repo is its own root.
-  if (common.includes(`${sep}.git${sep}modules${sep}`)) {
-    return canonical((await git(cwd, ["rev-parse", "--show-toplevel"])) || cwd);
+// The checkout that owns a git dir not named ".git": a submodule or a separate git dir.
+async function mainCheckout(cwd: string, common: string): Promise<string> {
+  const gitDir = canonical(resolve(cwd, await git(cwd, ["rev-parse", "--git-dir"])));
+  if (gitDir === common) {
+    try {
+      return await git(cwd, ["rev-parse", "--show-toplevel"]);
+    } catch (error) {
+      // bare repositories and the inside of a git dir have no work tree
+      if (!(error instanceof GitError && error.stderr.includes("work tree"))) throw error;
+    }
   }
-  return canonical(common);
+  try {
+    return resolve(common, await git(cwd, ["config", "--file", join(common, "config"), "--get", "core.worktree"]));
+  } catch (error) {
+    if (!(error instanceof GitError && error.code === 1)) throw error;
+    return common;
+  }
+}
+
+// Worktrees map to their main checkout, and submodules to their place under the superproject's.
+export async function resolveProjectRoot(cwd: string): Promise<string> {
+  const dir = canonical(cwd);
+  if (!existsSync(dir)) return dir;
+  let output: string;
+  try {
+    output = await git(dir, ["rev-parse", "--git-common-dir"]);
+  } catch (error) {
+    if (error instanceof GitError && error.stderr.includes("not a git repository (or any")) return dir;
+    throw error;
+  }
+  const common = canonical(resolve(dir, output));
+  const main = canonical(basename(common) === ".git" ? dirname(common) : await mainCheckout(dir, common));
+  if (main === common || !existsSync(main)) return main;
+  const superproject = await git(main, ["rev-parse", "--show-superproject-working-tree"]);
+  if (!isAbsolute(superproject)) return main;
+  return join(await resolveProjectRoot(superproject), relative(canonical(superproject), main));
 }
 
 export type Selected =
@@ -53,6 +97,8 @@ export function selectTarget(
   let best: { route: Route; length: number } | null = null;
   for (const route of settings.routes) {
     for (const path of route.paths) {
+      // a relative path would depend on the daemon's working directory
+      if (!isAbsolute(expandHome(path, home))) continue;
       const prefix = canonical(path, home);
       if (covers(prefix, root) && (!best || prefix.length > best.length)) {
         best = { route, length: prefix.length };
@@ -70,7 +116,18 @@ export async function routeForCwd(
   home?: string,
 ): Promise<Selected | null> {
   if (settings.routes.length === 0 && !settings.fallback) return null;
-  return selectTarget(await resolveProjectRoot(cwd), settings, home);
+  // without rules every directory gets the fallback, so git is not needed
+  const root = settings.routes.length === 0 ? cwd : await resolveProjectRoot(cwd);
+  return selectTarget(root, settings, home);
+}
+
+// Best-effort match on the directory itself, for when git cannot be asked.
+export function routeForDirectory(
+  cwd: string,
+  settings: Pick<RoutingSettings, "routes" | "fallback">,
+  home?: string,
+): Selected | null {
+  return selectTarget(canonical(cwd), settings, home);
 }
 
 export function targetLabel(selected: Selected): string {
