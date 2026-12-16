@@ -1,5 +1,7 @@
 # Project router
 
+**Problem:** when you run AI coding agents across several projects, each project may need a different provider or account, and it is easy to start an agent on the wrong one by accident. **Solution:** this [Paseo](https://paseo.sh) plugin picks the provider profile from the project path, so each project always uses the profile you assigned to it, and it can switch or block a mismatched provider before the agent starts. It also routes the auto-generated titles, branch names, commit messages and PR descriptions to the same project's provider.
+
 A [Paseo](https://paseo.sh) plugin that routes agents, and the text Paseo generates for them (titles, branches, commit messages, PR descriptions), to a provider profile chosen by project path.
 
 With no routes and no fallback configured the plugin does nothing. A route can also name the git email its repository must use, see [Git email](#git-email).
