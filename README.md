@@ -26,9 +26,13 @@ A local checkout works too: `paseo plugin add /path/to/paseo-project-router`. Pl
 
 Open Paseo's plugin settings, open the plugin's actions menu and choose **Settings**.
 
+![Project router settings: enforcement select and a table of routes with name, paths, profile, allowed providers and metadata model](docs/images/settings-routes.png)
+
 The main view has **Enforcement** (a select: Off, Switch to the profile, Block) and a compact table: one row per route plus one for the fallback, with name, paths (first one and `+N`), profile, allowed providers and metadata provider/model. Rows with validation errors are marked after a failed save. Paths must be absolute or start with `~`, and one path cannot belong to two routes (paths are compared as written). **Add route** sits under the table.
 
 Click a row for its detail view: name, project paths (one row each, with a remove button), profile, allowed providers (the selected ones with a remove button, plus an **Add provider** select), and metadata provider and model. The model field is a search box over the provider's models (matches id or label, any case; arrows, Enter and Esc work). While you search, the first entry is what the typed text stands for: the model it names exactly, otherwise a custom id. Enter or leaving the field keeps that entry; use the arrows or a click for another match. Esc cancels. A saved model missing from the catalog stays in the field marked "(not in catalog)". **Back** returns to the table, **Delete** removes the route, and **Discard** reverts that route only. Switching between rows keeps unsaved edits, and if the settings are changed elsewhere while you have edits, you choose between loading the new ones and keeping yours; **Save** validates and writes the whole set, and nothing is written until validation passes.
+
+![Route detail view: name, project paths, profile, allowed providers and metadata provider and model](docs/images/settings-route-details.png)
 
 Selects offer the providers from the daemon's list (built-in ones included) and any configured in `agents.providers`, except those disabled with `enabled: false`. A saved provider that is no longer on the list stays selectable, is labelled "not configured" and does not block saving.
 
